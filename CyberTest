@@ -1,0 +1,393 @@
+-- ============================================================
+-- CYBERSHELL V8 | ULTIMATE ANTI-BAN (ESP Fix + Teleport)
+-- ============================================================
+
+local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
+local TweenService = game:GetService("TweenService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+-- Container Seguro
+local function getSafeContainer()
+    if gethui then
+        local ok, hui = pcall(gethui)
+        if ok and hui then return hui end
+    end
+    return LocalPlayer:WaitForChild("PlayerGui")
+end
+local uiContainer = Instance.new("ScreenGui")
+uiContainer.Name = "CyberShell_" .. tostring(math.random(1000, 9999))
+uiContainer.ResetOnSpawn = false
+uiContainer.Parent = getSafeContainer()
+
+-- ============================================================
+-- ANTI-KICK E ANTI-DETECTION (SILENCIADOR)
+-- ============================================================
+local mt = getrawmetatable(game)
+local oldNamecall = mt.__namecall
+setreadonly(mt, false)
+mt.__namecall = newcclosure(function(self, ...)
+    local method = getnamecallmethod()
+    local args = {...}
+    
+    if not checkcaller() then
+        -- Bloqueia Kick
+        if method == "Kick" then
+            warn("[ANTI-KICK] O jogo tentou te expulsar, mas foi bloqueado!")
+            return wait(9e9)
+        end
+        
+        -- Bloqueia Anti-Cheat remotes
+        if method == "FireServer" or method == "InvokeServer" then
+            local name = tostring(self):lower()
+            if name:find("anticheat") or name:find("ban") or name:find("kick") or name:find("detect") then
+                return 
+            end
+        end
+    end
+    return oldNamecall(self, ...)
+end)
+setreadonly(mt, true)
+
+-- Configurações
+local Settings = {
+    Enabled = false, FOV = 300, ShowFOV = true, HitPart = "Head",
+    Smoothness = 0.25, NoDelay = true, CheckWall = true, AimMode = "PvP",
+    IgnoredPlayers = {},
+    
+    -- ESP
+    ESPEnabled = false, ESPBox = true, ESPName = true, ESPHealth = true, ESPDistance = true,
+    MaxESPDistance = 1000, -- Padrão menor para evitar o bug de longa distância
+}
+
+local TargetPart = nil
+
+-- ESP Drawing
+local ESP = { Drawings = {}, FOVCircle = Drawing.new("Circle") }
+ESP.FOVCircle.Visible = false
+ESP.FOVCircle.Thickness = 1.5
+ESP.FOVCircle.Color = Color3.fromRGB(0, 255, 255)
+ESP.FOVCircle.Transparency = 0.6
+
+local function CreateESP(player)
+    if player == LocalPlayer then return end
+    local draw = {
+        Box = Drawing.new("Square"), Name = Drawing.new("Text"),
+        HealthBar = Drawing.new("Line"), HealthBack = Drawing.new("Line"), Distance = Drawing.new("Text")
+    }
+    draw.Box.Thickness = 1; draw.Box.Color = Color3.fromRGB(255, 0, 0); draw.Box.Transparency = 1; draw.Box.Filled = false
+    draw.Name.Center = true; draw.Name.Outline = true; draw.Name.Size = 14; draw.Name.Color = Color3.fromRGB(255, 255, 255)
+    draw.Distance.Center = true; draw.Distance.Outline = true; draw.Distance.Size = 12; draw.Distance.Color = Color3.fromRGB(200, 200, 200)
+    draw.HealthBack.Thickness = 3; draw.HealthBack.Color = Color3.fromRGB(0, 0, 0)
+    draw.HealthBar.Thickness = 3; draw.HealthBar.Color = Color3.fromRGB(0, 255, 0)
+    ESP.Drawings[player] = draw
+end
+
+local function RemoveESP(player)
+    if ESP.Drawings[player] then
+        for _, obj in pairs(ESP.Drawings[player]) do obj:Remove() end
+        ESP.Drawings[player] = nil
+    end
+end
+for _, p in ipairs(Players:GetPlayers()) do CreateESP(p) end
+Players.PlayerAdded:Connect(CreateESP)
+Players.PlayerRemoving:Connect(RemoveESP)
+
+-- Loop ESP Corrigido (Sem caixas flutuantes)
+RunService.RenderStepped:Connect(function()
+    ESP.FOVCircle.Position = Camera.ViewportSize / 2
+    ESP.FOVCircle.Radius = Settings.FOV
+    ESP.FOVCircle.Visible = Settings.Enabled and Settings.ShowFOV
+
+    for player, draw in pairs(ESP.Drawings) do
+        local char = player.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local humanoid = char and char:FindFirstChild("Humanoid")
+        
+        if hrp and humanoid and humanoid.Health > 0 and hrp.Parent == char then
+            local screenPos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+            local distance = (Camera.CFrame.Position - hrp.Position).Magnitude
+            
+            -- CORREÇÃO: Só desenha se estiver REALMENTE na tela e dentro do limite
+            if onScreen and screenPos.Z > 0 and Settings.ESPEnabled and distance <= Settings.MaxESPDistance then
+                local headPos = Camera:WorldToViewportPoint(hrp.Position + Vector3.new(0, 2.5, 0))
+                local feetPos = Camera:WorldToViewportPoint(hrp.Position - Vector3.new(0, 2.5, 0))
+                
+                local height = math.abs(headPos.Y - feetPos.Y)
+                if height < 15 then height = 15 end 
+                local width = height / 2
+                
+                local isIgnored = Settings.IgnoredPlayers[string.lower(player.Name)]
+                draw.Box.Color = isIgnored and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(255, 0, 0)
+
+                if Settings.ESPBox then
+                    draw.Box.Size = Vector2.new(width, height)
+                    draw.Box.Position = Vector2.new(screenPos.X - width/2, screenPos.Y - height/2)
+                    draw.Box.Visible = true
+                else draw.Box.Visible = false end
+                
+                if Settings.ESPName then
+                    draw.Name.Text = player.Name
+                    draw.Name.Position = Vector2.new(screenPos.X, screenPos.Y - height/2 - 20)
+                    draw.Name.Visible = true
+                else draw.Name.Visible = false end
+                
+                if Settings.ESPDistance then
+                    draw.Distance.Text = math.floor(distance) .. "m"
+                    draw.Distance.Position = Vector2.new(screenPos.X, screenPos.Y + height/2 + 5)
+                    draw.Distance.Visible = true
+                else draw.Distance.Visible = false end
+                
+                if Settings.ESPHealth then
+                    local healthPct = humanoid.Health / humanoid.MaxHealth
+                    local hY = screenPos.Y - height/2
+                    draw.HealthBack.Visible = true; draw.HealthBar.Visible = true
+                    draw.HealthBack.From = Vector2.new(screenPos.X - width/2 - 5, hY)
+                    draw.HealthBack.To = Vector2.new(screenPos.X - width/2 - 5, hY + height)
+                    draw.HealthBar.From = Vector2.new(screenPos.X - width/2 - 5, hY + height - (height * healthPct))
+                    draw.HealthBar.To = Vector2.new(screenPos.X - width/2 - 5, hY + height)
+                    draw.HealthBar.Color = Color3.fromRGB(255 * (1 - healthPct), 255 * healthPct, 0)
+                else 
+                    draw.HealthBack.Visible = false; draw.HealthBar.Visible = false 
+                end
+            else
+                for _, obj in pairs(draw) do obj.Visible = false end
+            end
+        else
+            for _, obj in pairs(draw) do obj.Visible = false end
+        end
+    end
+end)
+
+-- Busca de Alvo
+local function getTarget()
+    local bestPart = nil
+    local screenCenter = Camera.ViewportSize / 2
+    local myChar = LocalPlayer.Character
+    
+    local closestScreenDist = Settings.FOV
+    local closest3DDist = math.huge
+    local lowestHealth = math.huge
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and not Settings.IgnoredPlayers[string.lower(player.Name)] then
+            local char = player.Character
+            local humanoid = char and char:FindFirstChild("Humanoid")
+            if humanoid and humanoid.Health > 0 then
+                local part = char:FindFirstChild(Settings.HitPart)
+                if part then
+                    local screenPos = Camera:WorldToViewportPoint(part.Position)
+                    if screenPos.Z > 0 then
+                        local distScreen = (Vector2.new(screenPos.X, screenPos.Y) - screenCenter).Magnitude
+                        local dist3D = (Camera.CFrame.Position - part.Position).Magnitude
+                        
+                        local wallClear = true
+                        if Settings.CheckWall and myChar then
+                            local rayParams = RaycastParams.new()
+                            rayParams.FilterType = Enum.RaycastFilterType.Exclude
+                            rayParams.FilterDescendantsInstances = {myChar, char}
+                            rayParams.IgnoreWater = true
+                            if Workspace:Raycast(Camera.CFrame.Position, (part.Position - Camera.CFrame.Position), rayParams) then wallClear = false end
+                        end
+                        
+                        if wallClear then
+                            if Settings.AimMode == "PvP" then
+                                if distScreen < closestScreenDist then
+                                    closestScreenDist = distScreen; bestPart = part
+                                end
+                            elseif Settings.AimMode == "1v1" then
+                                if distScreen < 800 and dist3D < closest3DDist then
+                                    closest3DDist = dist3D; bestPart = part
+                                end
+                            elseif Settings.AimMode == "1v4" then
+                                if distScreen < 800 and humanoid.Health < lowestHealth then
+                                    lowestHealth = humanoid.Health; bestPart = part
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return bestPart
+end
+
+-- Aimlock
+RunService:BindToRenderStep("CyberAimlock", Enum.RenderPriority.Camera.Value + 1, function(dt)
+    if Settings.Enabled then
+        TargetPart = getTarget()
+        if TargetPart then
+            local targetCFrame = CFrame.lookAt(Camera.CFrame.Position, TargetPart.Position)
+            if Settings.NoDelay then Camera.CFrame = targetCFrame
+            else
+                local alpha = 1 - math.exp(-Settings.Smoothness * (dt * 60))
+                Camera.CFrame = Camera.CFrame:Lerp(targetCFrame, alpha)
+            end
+        end
+    else TargetPart = nil end
+end)
+
+-- ============================================================
+-- SISTEMA DE TELEPORTE SEGURO (Anti-Ban)
+-- ============================================================
+local function SafeTeleport(targetCFrame)
+    local char = LocalPlayer.Character
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+    
+    local hrp = char.HumanoidRootPart
+    local distance = (hrp.Position - targetCFrame.Position).Magnitude
+    
+    -- Se for muito longe (mais de 50 studs), usa Tween (voo) para não dar Kick
+    if distance > 50 then
+        local tweenInfo = TweenInfo.new(distance / 150, Enum.EasingStyle.Linear) -- Velocidade de 150 studs/segundo
+        local tween = TweenService:Create(hrp, tweenInfo, {CFrame = targetCFrame})
+        tween:Play()
+        WindUI:Notify({Title = "Teleporte Seguro", Content = "Voando para o destino...", Duration = 3})
+    else
+        -- Se for perto, vai na hora
+        hrp.CFrame = targetCFrame
+    end
+end
+
+local function FindAndTeleport(keyword)
+    local found = false
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("BasePart") or obj:IsA("Model") then
+            if obj.Name:lower():find(keyword:lower()) then
+                local targetPos
+                if obj:IsA("BasePart") then targetPos = obj.Position
+                else targetPos = obj:GetPivot().Position end
+                
+                SafeTeleport(CFrame.new(targetPos + Vector3.new(0, 5, 0))) -- Vai pra cima do objeto
+                found = true
+                break
+            end
+        end
+    end
+    if not found then
+        WindUI:Notify({Title = "Erro", Content = "Não achei nada com o nome: " .. keyword, Duration = 3})
+    end
+end
+
+local function OpenGunShop()
+    local found = false
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("ProximityPrompt") then
+            local text = (obj.ActionText .. obj.ObjectText .. obj.Name):lower()
+            if text:find("arma") or text:find("gun") or text:find("comprar") or text:find("buy") then
+                -- Vai até a loja primeiro
+                SafeTeleport(CFrame.new(obj.Parent.Position + Vector3.new(0, 3, 0)))
+                task.wait(1.5) -- Espera chegar
+                
+                -- Tenta abrir o menu
+                obj:InputHoldBegin()
+                task.wait(0.1)
+                obj:InputHoldEnd()
+                found = true
+                break
+            end
+        end
+    end
+    if not found then
+        WindUI:Notify({Title = "Erro", Content = "Nenhuma loja de armas encontrada no mapa.", Duration = 3})
+    end
+end
+
+-- Gráficos
+local function ToggleGraphics(state)
+    pcall(function()
+        if state then
+            Lighting.GlobalShadows = true; Lighting.Brightness = 2.2
+            local atm = Lighting:FindFirstChild("CyberAtmosphere") or Instance.new("Atmosphere")
+            atm.Name = "CyberAtmosphere"; atm.Density = 0.35; atm.Offset = 0.2; atm.Parent = Lighting
+            local cc = Lighting:FindFirstChild("CyberColor") or Instance.new("ColorCorrectionEffect")
+            cc.Name = "CyberColor"; cc.Brightness = 0.05; cc.Contrast = 0.15; cc.Parent = Lighting
+        else
+            Lighting.GlobalShadows = false
+            for _, name in ipairs({"CyberAtmosphere", "CyberColor"}) do
+                local obj = Lighting:FindFirstChild(name)
+                if obj then obj:Destroy() end
+            end
+        end
+    end)
+end
+
+-- ============================================================
+-- INTERFACE (WIND UI)
+-- ============================================================
+local Window = WindUI:CreateWindow({
+    Title = "CyberShell V8",
+    Icon = "shield",
+    Author = "Anti-Ban",
+    Folder = "CyberShell",
+    Size = UDim2.fromOffset(500, 480),
+    Transparent = true,
+    Theme = "Dark",
+    Parent = uiContainer,
+})
+
+-- ABA AIMBOT
+local AimTab = Window:Tab({ Title = "Aimbot", Icon = "crosshair" })
+local AimConfig = AimTab:Section({ Title = "Configurações de Mira", Opened = true })
+AimConfig:Toggle({ Title = "Ativar Aimlock", Value = false, Callback = function(v) Settings.Enabled = v end })
+AimConfig:Toggle({ Title = "Mira Instantânea", Value = true, Callback = function(v) Settings.NoDelay = v end })
+AimConfig:Toggle({ Title = "Checagem de Parede", Value = true, Callback = function(v) Settings.CheckWall = v end })
+AimConfig:Dropdown({ Title = "Modo de Mira", Values = { "PvP", "1v1", "1v4" }, Value = { "PvP" }, Multi = false, Callback = function(o) Settings.AimMode = typeof(o) == "table" and o[1] or o end })
+AimConfig:Toggle({ Title = "Mostrar Círculo do FOV", Value = true, Callback = function(v) Settings.ShowFOV = v end })
+AimConfig:Slider({ Title = "Suavidade", Step = 0.01, Value = { Min = 0.01, Max = 1, Default = 0.25 }, Callback = function(v) Settings.Smoothness = v end })
+AimConfig:Slider({ Title = "FOV (Raio)", Step = 5, Value = { Min = 50, Max = 1000, Default = 300 }, Callback = function(v) Settings.FOV = v end })
+AimConfig:Dropdown({ Title = "Parte do Corpo", Values = { "Head", "UpperTorso", "HumanoidRootPart" }, Value = { "Head" }, Multi = false, Callback = function(o) Settings.HitPart = typeof(o) == "table" and o[1] or o end })
+
+local IgnoreSection = AimTab:Section({ Title = "Ignorar Jogadores (Amigos)", Opened = false })
+IgnoreSection:Input({
+    Title = "Digite o nome EXATO",
+    Placeholder = "Ex: Maxlitxz",
+    Callback = function(text)
+        if text and text ~= "" then
+            Settings.IgnoredPlayers[string.lower(text)] = true
+            WindUI:Notify({ Title = "Ignorado", Content = text .. " adicionado.", Duration = 3 })
+        end
+    end
+})
+IgnoreSection:Button({ Title = "Limpar Lista", Callback = function() Settings.IgnoredPlayers = {}; WindUI:Notify({ Title = "Lista Limpa", Duration = 3 }) end })
+
+-- ABA ESP
+local ESPTab = Window:Tab({ Title = "ESP", Icon = "eye" })
+local ESPConfig = ESPTab:Section({ Title = "Visualização", Opened = true })
+ESPConfig:Toggle({ Title = "Ativar ESP", Value = false, Callback = function(v) Settings.ESPEnabled = v end })
+ESPConfig:Toggle({ Title = "Caixa (Verde = Amigo)", Value = true, Callback = function(v) Settings.ESPBox = v end })
+ESPConfig:Toggle({ Title = "Nome", Value = true, Callback = function(v) Settings.ESPName = v end })
+ESPConfig:Toggle({ Title = "Distância", Value = true, Callback = function(v) Settings.ESPDistance = v end })
+ESPConfig:Toggle({ Title = "Barra de Vida", Value = true, Callback = function(v) Settings.ESPHealth = v end })
+ESPConfig:Slider({ Title = "Distância Máxima do ESP", Step = 50, Value = { Min = 100, Max = 5000, Default = 1000 }, Callback = function(v) Settings.MaxESPDistance = v end })
+
+-- ABA TELEPORTE E LOJA
+local TeleportTab = Window:Tab({ Title = "Teleporte & Loja", Icon = "map" })
+local ShopSection = TeleportTab:Section({ Title = "Loja de Armas", Opened = true })
+ShopSection:Button({ Title = "Abrir Loja de Arma", Desc = "Vai até a loja e tenta abrir o menu", Callback = function() OpenGunShop() end })
+
+local TpSection = TeleportTab:Section({ Title = "Ir Para Local", Opened = true })
+TpSection:Button({ Title = "Ir para Hospital", Callback = function() FindAndTeleport("hospital") end })
+TpSection:Button({ Title = "Ir para Mecânica", Callback = function() FindAndTeleport("mecanica") end })
+TpSection:Button({ Title = "Ir para Loja de Roupas", Callback = function() FindAndTeleport("roupa") end })
+TpSection:Button({ Title = "Ir para Base Policial", Callback = function() FindAndTeleport("policia") end })
+
+-- ABA UTILIDADES
+local UtilTab = Window:Tab({ Title = "Utilidades", Icon = "settings" })
+local GraphicsSection = UtilTab:Section({ Title = "Gráficos Realistas", Opened = true })
+GraphicsSection:Toggle({ Title = "Ativar Gráficos", Desc = "Pode causar lag", Value = false, Callback = function(v) ToggleGraphics(v) end })
+
+Window:SetToggleKey(Enum.KeyCode.RightShift)
+
+WindUI:Notify({
+    Title = "CyberShell V8",
+    Content = "Anti-Ban Ativo. ESP Corrigido e Teleportes seguros.",
+    Duration = 6,
+})
